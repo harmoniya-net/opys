@@ -955,7 +955,12 @@ export default defineConfig(({ mode }) => ({
   build order, with the binding last, and a release that published
   `@opys/core` before `@opys/binding` and its platform packages had
   resolved, for whoever installed in those minutes, to a binding nobody
-  could fetch, which npm wrote into a lockfile with no version. npm takes it with no secret: each
+  could fetch, which npm wrote into a lockfile with no version. They go a
+  layer at a time — the packages whose dependencies all came before — and a
+  layer is waited for once, all of it together: the registry takes minutes
+  to show a version to installs, and waiting for each package in turn made
+  npm alone an hour. The crates do not wait for npm at all, since none of
+  them needs anything from it. npm takes it with no secret: each
   package names this repository's `ci.yml` as its trusted publisher
   (`scripts/release/trust.mjs`, run by a maintainer), and the job proves it
   is that workflow. `ci.yml` and not `release.yml`, because the registry

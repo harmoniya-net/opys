@@ -217,9 +217,12 @@ jobs:
   # ─────────────────────────────────────────────────────────────
   # 3. Publish to crates.io. Workspaces publish bottom-up.
   # ─────────────────────────────────────────────────────────────
+  # Beside npm, not after it: no crate needs a package from npm, and a crate
+  # waiting on npm waited on its minutes of registry visibility for nothing.
   publish-crates:
     name: Publish to crates.io
-    needs: [plan, publish-npm]
+    needs: plan
+    if: needs.plan.outputs.version != ''
     runs-on: ubuntu-latest
     # Long enough for a release of nothing but new crates, at one every ten
     # minutes.

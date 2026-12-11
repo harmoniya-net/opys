@@ -79,3 +79,39 @@ export function npmPublishOrder(manifests) {
     })),
   );
 }
+
+/**
+ * The same packages, in layers: each layer is every package whose
+ * dependencies are all in the layers before it. Nothing in a layer depends
+ * on anything else in it, so a layer is published at once and then waited
+ * for once, instead of every package being waited for in turn. The registry
+ * takes minutes to show each new version to installs, and the seven platform
+ * packages alone, waited for one by one, cost half an hour.
+ *
+ * @param {{ name: string, private?: boolean, [field: string]: unknown }[]} manifests
+ * @returns {string[][]} the names of those to publish, a layer at a time,
+ *   each layer in the order `npmPublishOrder` gives
+ */
+export function npmPublishLayers(manifests) {
+  const order = npmPublishOrder(manifests);
+  const placed = new Set(order);
+  const needs = new Map(
+    manifests.map((m) => [
+      m.name,
+      NEEDED.flatMap((field) => Object.keys(m[field] ?? {})).filter((dep) =>
+        placed.has(dep),
+      ),
+    ]),
+  );
+  const depth = new Map();
+  // `order` puts every package after its dependencies, so theirs are known.
+  for (const name of order) {
+    depth.set(
+      name,
+      Math.max(-1, ...needs.get(name).map((dep) => depth.get(dep))) + 1,
+    );
+  }
+  const layers = [];
+  for (const name of order) (layers[depth.get(name)] ??= []).push(name);
+  return layers;
+}

@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { npmPublishOrder, publishOrder } from './order.mjs';
+import { npmPublishLayers, npmPublishOrder, publishOrder } from './order.mjs';
 
 const crate = (name, deps = [], extra = {}) => ({
   name,
@@ -106,4 +106,29 @@ test('a package from outside the tree orders nothing, and a private one is left 
     { name: '@opys/b', devDependencies: { '@opys/a': '*' } },
   ]);
   assert.deepEqual(order, ['@opys/a', '@opys/b']);
+});
+
+test('npm packages go in layers: nothing in a layer depends on anything in it or after it', () => {
+  const pkg = (name, deps = {}, extra = {}) => ({ name, ...deps, ...extra });
+  const layers = npmPublishLayers([
+    pkg('@opys/core', { dependencies: { '@opys/binding': '1', lodash: '4' } }),
+    pkg('@opys/binding', {
+      optionalDependencies: {
+        '@opys/binding-linux': '1',
+        '@opys/binding-win': '1',
+      },
+    }),
+    pkg('@opys/binding-win'),
+    pkg('@opys/binding-linux'),
+    pkg('@opys/cli', { dependencies: { '@opys/core': '1' } }),
+    pkg('@opys/fabric', { peerDependencies: { '@opys/binding': '1' } }),
+    pkg('@opys/dev', { devDependencies: { '@opys/cli': '1' } }),
+    pkg('@opys/private', {}, { private: true }),
+  ]);
+  assert.deepEqual(layers, [
+    ['@opys/binding-linux', '@opys/binding-win', '@opys/dev'],
+    ['@opys/binding'],
+    ['@opys/core', '@opys/fabric'],
+    ['@opys/cli'],
+  ]);
 });

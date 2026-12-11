@@ -12,7 +12,9 @@
  *
  * Every package goes after the packages of the tree it depends on
  * (`order.mjs`), and only once those are visible where an install looks for
- * them. The registry takes minutes to show a new version to installs, and a
+ * them. Packages go a layer at a time — a layer is those whose dependencies
+ * all came before it — and a layer is waited for once, all of it together,
+ * so the wait is paid once per layer and not once per package. The registry takes minutes to show a new version to installs, and a
  * package published before that resolved, for whoever installed in between,
  * to a dependency that could not be fetched: npm then writes the lockfile
  * entry of an optional one with no version, and `npm ci` refuses the file.
@@ -22,7 +24,7 @@
  */
 import { execFileSync } from 'node:child_process';
 import { existsSync, readdirSync, readFileSync } from 'node:fs';
-import { npmPublishOrder } from './order.mjs';
+import { npmPublishLayers } from './order.mjs';
 
 const dryRun = process.argv.includes('--dry-run');
 const readJson = (path) => JSON.parse(readFileSync(path, 'utf8'));
@@ -36,7 +38,7 @@ const dirByName = new Map(
     .filter((dir) => existsSync(`${dir}/package.json`))
     .map((dir) => [readJson(`${dir}/package.json`).name, dir]),
 );
-const order = npmPublishOrder(
+const layers = npmPublishLayers(
   [...dirByName.values()].map((dir) => readJson(`${dir}/package.json`)),
 );
 
@@ -111,13 +113,13 @@ if (!dryRun) {
   }
 }
 
-for (const name of order) {
+/** Publish this package, unless this version of it is already there. */
+function publish(name) {
   const dir = dirByName.get(name);
   const { version } = readJson(`${dir}/package.json`);
   if (published(name, version)) {
     console.log(`${name}@${version}: already published`);
-    if (!dryRun) await untilVisible(name, version);
-    continue;
+    return version;
   }
   // A platform package with no `.node` in it would install and then fail
   // to load on that platform.
@@ -148,5 +150,13 @@ for (const name of order) {
             'for this one release, then run scripts/release/trust.mjs).'),
     );
   }
-  if (!dryRun) await untilVisible(name, version);
+  return version;
+}
+
+for (const layer of layers) {
+  const versions = layer.map((name) => [name, publish(name)]);
+  if (!dryRun)
+    await Promise.all(
+      versions.map(([name, version]) => untilVisible(name, version)),
+    );
 }
