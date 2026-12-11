@@ -60,6 +60,9 @@ struct Server {
     republish: Option<(usize, Vec<u8>)>,
     /// The request, by its place, answered with a byte less than it asked.
     short: Option<usize>,
+    /// A cache in front: a request with `If-Range` is answered with the whole
+    /// file and a `200`, under the same `ETag` (Cloudflare before gitlab.com).
+    whole_for_if_range: bool,
     /// One entry per request: the `Range` asked for and the bytes sent.
     asked: Vec<(String, usize)>,
 }
@@ -74,6 +77,7 @@ fn server(body: Vec<u8>) -> Server {
         validator: true,
         republish: None,
         short: None,
+        whole_for_if_range: false,
         asked: Vec::new(),
     }
 }
@@ -132,7 +136,9 @@ fn serve(state: Server) -> (String, Shared) {
             let current = if_range.as_deref().map_or(true, |tag| tag == state.etag);
             let partial = range
                 .as_deref()
-                .filter(|_| state.ranges && current)
+                .filter(|_| {
+                    state.ranges && current && !(state.whole_for_if_range && if_range.is_some())
+                })
                 .and_then(|asked| span(asked, len));
             let mut head = String::new();
             let sent = match partial {
@@ -241,6 +247,42 @@ async fn a_bundle_republished_halfway_is_refused_not_mixed() {
         "{error}"
     );
     // Nothing of the new bundle is under the old one's names.
+    assert!(!root.path().join("files/0.bin").exists());
+}
+
+#[tokio::test]
+async fn a_cache_that_answers_if_range_with_the_whole_file_installs() {
+    let root = tempdir().unwrap();
+    let (bytes, contents) = bundle(root.path(), 4, 50_000, 5);
+    let weight = bytes.len();
+    let mut state = server(bytes);
+    state.whole_for_if_range = true;
+    let (url, server) = serve(state);
+
+    install_from(&url).await.unwrap();
+    assert_installed(root.path(), &contents);
+    // The tail, then the whole file once for the first pinned range; every
+    // range after it is cut from that file, not asked for again.
+    let asked = server.lock().unwrap().asked.clone();
+    assert_eq!(asked.len(), 2, "{asked:?}");
+    assert_eq!(asked[1].1, weight, "{asked:?}");
+}
+
+#[tokio::test]
+async fn a_whole_file_of_another_version_is_still_a_republished_bundle() {
+    let root = tempdir().unwrap();
+    let (old, _) = bundle(root.path(), 4, 50_000, 6);
+    let (new, _) = bundle(root.path(), 4, 50_000, 60);
+    let mut state = server(old);
+    state.whole_for_if_range = true;
+    state.republish = Some((1, new));
+    let (url, _server) = serve(state);
+
+    let error = install_from(&url).await.unwrap_err();
+    assert!(
+        matches!(error, InstallError::Republished { status: 200, .. }),
+        "{error}"
+    );
     assert!(!root.path().join("files/0.bin").exists());
 }
 
